@@ -68,6 +68,17 @@ public class BankResizerPlugin extends Plugin
 	private static final int FALLBACK_CHROME_WIDTH = 60;
 
 	/**
+	 * A script that hands one of the bank's ancestors back to its own width,
+	 * which clips the widened bank. It has no name in the api. Identified by
+	 * watching which script was running whenever an ancestor changed width: this
+	 * one did it ten times out of ten, every time alternating with the size check
+	 * putting it back, which is what made the bank flicker.
+	 *
+	 * Seen while items are held at a gravestone, when the game lays the bank out
+	 * more often than it otherwise would.
+	 */
+	private static final int BANKMAIN_CHROME_RESET = 1972;
+	/**
 	 * The script that lays out the bank settings menu, which the game runs each
 	 * time the bank is opened. It has no name in the api. Identified by watching
 	 * which script was running whenever that menu's rows moved: this one always
@@ -267,6 +278,14 @@ public class BankResizerPlugin extends Plugin
 		if (event.getScriptId() == BANKMAIN_SETTINGS_LAYOUT)
 		{
 			saveSettingsRows();
+		}
+
+		// Straight after it, so that no frame is drawn with the bank clipped. The
+		// size check would put it right a moment later on its own, which is what
+		// the flicker was.
+		if (event.getScriptId() == BANKMAIN_CHROME_RESET)
+		{
+			applyLayout();
 		}
 
 		if (event.getScriptId() == ScriptID.POTIONSTORE_BUILD)
@@ -475,6 +494,36 @@ public class BankResizerPlugin extends Plugin
 	}
 
 	/**
+	 * Whether every ancestor this plugin widened is still as wide as it was left.
+	 * Anything that lays the interface out again can hand one back to its own
+	 * width, and the bank is then clipped by it.
+	 */
+	private boolean chromeIntact(int delta)
+	{
+		for (Widget node : room().getChain())
+		{
+			if (node == null)
+			{
+				continue;
+			}
+
+			// Only ones already measured. Measuring here would take the width this
+			// plugin gave it for the width it came with.
+			WidgetSize size = originalWidths.get(node.getId());
+			if (size == null)
+			{
+				continue;
+			}
+
+			if (node.getOriginalWidth() != size.renderedWidth + delta)
+			{
+				return false;
+			}
+		}
+
+		return true;
+	}
+	/**
 	 * Whether the bank already carries the layout we would apply, in which
 	 * case there is nothing to do. This is what keeps the plugin off the hot
 	 * path.
@@ -489,6 +538,12 @@ public class BankResizerPlugin extends Plugin
 			&& items.getOriginalWidth() == targetWidth
 			&& root != null
 			&& root.getOriginalWidth() == appliedRootWidth
+
+			// The window sits inside the ancestors, so one of them being put back to
+			// its own width clips the window without changing it. Everything checked
+			// above still matched, so the bank was left looking slimmed with its
+			// right side cut off and nothing noticed.
+			&& chromeIntact(targetWidth - BankLayout.VANILLA_CONTAINER_WIDTH)
 
 			// The bank is given the height of the play area, so it has to be given it
 			// again when that changes. It changes without the client being resized:
