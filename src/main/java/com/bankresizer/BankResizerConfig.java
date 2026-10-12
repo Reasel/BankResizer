@@ -27,6 +27,12 @@ public interface BankResizerConfig extends Config
 {
 	String GROUP = "bankresizer";
 
+	/** Fewest rows worth showing. */
+	int MIN_ROWS = 2;
+
+	/** Most rows the setting offers; past this it is the same as off. */
+	int MAX_ROWS = 20;
+
 	@ConfigSection(
 		name = "Bank still wrong when off?",
 		description = "The bank goes back to normal on its own when this plugin is"
@@ -67,6 +73,39 @@ public interface BankResizerConfig extends Config
 		// Defaults to the unmodified game layout so that installing the plugin
 		// changes nothing until the user asks for it.
 		return BankLayout.VANILLA_COLUMNS;
+	}
+
+	@ConfigItem(
+		keyName = "limitRows",
+		name = "Limit rows on screen",
+		description = "Show only so many rows of items at a time, and scroll for"
+			+ " the rest."
+			+ "<br><br>The bank window stays the size it was; only the part the items"
+			+ " are in gets shorter."
+			+ "<br><br>Takes effect the next time you open the bank.",
+		position = 2
+	)
+	default boolean limitRows()
+	{
+		return false;
+	}
+
+	@Range(
+		min = MIN_ROWS,
+		max = MAX_ROWS
+	)
+	@ConfigItem(
+		keyName = "rows",
+		name = "Rows on screen",
+		description = "How many rows of items to show at a time, when the setting"
+			+ " above is on."
+			+ "<br><br>Six gives the layout the bank has in fixed mode."
+			+ "<br><br>Ignored if the bank has room for fewer than this anyway.",
+		position = 3
+	)
+	default int rows()
+	{
+		return 6;
 	}
 
 	@ConfigItem(

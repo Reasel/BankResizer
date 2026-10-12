@@ -27,6 +27,8 @@ the next open. Close the bank and open it again to see it.
 | --- | --- | --- |
 | Columns | 8 | Items per row. 8 is the normal game layout. |
 | Fit to window width | off | Use as many columns as fit. Ignores the column count above. |
+| Limit rows on screen | off | Show only so many rows at a time, and scroll for the rest. |
+| Rows on screen | 6 | How many rows to show, when the setting above is on. |
 
 Eight is the minimum. The bank is never made narrower than the game draws it.
 
@@ -37,6 +39,15 @@ asking for more columns than fit simply gives you as many as fit.
 
 **This plugin only works in resizable mode.** In fixed mode the bank is left
 exactly as the game draws it, whatever the column count is set to.
+
+**Limiting rows** shortens the part of the bank the items sit in and leaves the
+bank window the size it was, with a line drawn where the items stop. Six rows
+gives the layout the bank has in fixed mode.
+
+It only ever makes the list shorter. When the bank has room for fewer rows than
+you asked for — a small window, or the chatbox taking the space back — the
+setting waits rather than forcing a height the bank has not got. The row limit
+works on its own, without a column count: it applies at 8 columns too.
 
 ## What to expect
 

@@ -25,6 +25,7 @@ import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.Point;
 import net.runelite.api.ScriptID;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.ScriptPostFired;
@@ -97,6 +98,25 @@ public class BankResizerPlugin extends Plugin
 	/** Widest an upright rule between potion store columns can be. */
 	private static final int DIVIDER_WIDTH = 2;
 
+	/** Narrower than this, a bank line is some other decoration, not a rule. */
+	private static final int MIN_RULE_WIDTH = 32;
+
+	/**
+	 * The colour the bank draws its own rules in, for when none of them is on
+	 * screen to take it from.
+	 */
+	private static final int RULE_COLOUR = 0x2e2b23;
+
+	/** The lines the bank draws, nearest in kind to the one wanted first. */
+	private static final int[] BANK_RULES = {
+		InterfaceID.Bankmain.TABS_LINE0,
+		InterfaceID.Bankmain.HORIZONTAL_LINE,
+		InterfaceID.Bankmain.BOTTOM_LINE4,
+		InterfaceID.Bankmain.BOTTOM_LINE6,
+		InterfaceID.Bankmain.UNIVERSE_LINE4,
+		InterfaceID.Bankmain.DEPOSIT_LINE,
+	};
+
 	/** Above this, a measured chrome width is treated as a bad reading. */
 	private static final int MAX_PLAUSIBLE_CHROME_WIDTH = 200;
 
@@ -154,6 +174,18 @@ public class BankResizerPlugin extends Plugin
 	 */
 	private boolean itemsLaidOut;
 
+	/** Whether the item area has been shortened to a row count. */
+	private boolean rowsCapped;
+
+	/** The item area as the bank leaves it, taken while it is not shortened. */
+	private WidgetSize naturalItems;
+
+	/** The scrollbar as the bank leaves it, taken alongside the item area. */
+	private WidgetSize naturalBar;
+
+	/** The line this plugin draws under the last row when the rows are capped. */
+	private Widget rowDivider;
+
 	/** So the reason for standing down is said once, not every pass. */
 	private boolean reportedBoxed;
 
@@ -205,11 +237,20 @@ public class BankResizerPlugin extends Plugin
 
 		private final int renderedX;
 
+		private final int originalY;
+
+		private final int yPositionMode;
+
+		private final int renderedY;
+
 		private WidgetSize(Widget widget)
 		{
 			this.originalX = widget.getOriginalX();
 			this.xPositionMode = widget.getXPositionMode();
 			this.renderedX = widget.getRelativeX();
+			this.originalY = widget.getOriginalY();
+			this.yPositionMode = widget.getYPositionMode();
+			this.renderedY = widget.getRelativeY();
 			this.originalWidth = widget.getOriginalWidth();
 			this.widthMode = widget.getWidthMode();
 			this.renderedWidth = widget.getWidth();
@@ -408,6 +449,8 @@ public class BankResizerPlugin extends Plugin
 			return;
 		}
 
+		capRows(items);
+
 		int columns = resolveColumns();
 		// Vanilla width and vanilla height together mean there is nothing to do.
 		// A row count on its own still has to be applied, so it cannot short
@@ -564,6 +607,14 @@ public class BankResizerPlugin extends Plugin
 		{
 			return;
 		}
+		// The row cap goes with it, so turning the plugin off gives the whole bank
+		// back and not only its width.
+		Widget scrollbar = client.getWidget(InterfaceID.Bankmain.SCROLLBAR);
+		if (scrollbar != null)
+		{
+			uncapRows(items, scrollbar);
+		}
+
 		resizeChrome(0);
 		pinTabsLeft(0);
 		shiftBottomRow(0);
@@ -639,6 +690,212 @@ public class BankResizerPlugin extends Plugin
 		}
 
 		return room;
+	}
+
+	/**
+	 * Shortens the part of the bank the items are in, so only so many rows show
+	 * at a time and the rest is scrolled to. The bank window itself is left the
+	 * size it was: this takes room away from the items, not from the bank.
+	 *
+	 * Done before the plugin gives up for any other reason, so it works at eight
+	 * columns and in the layouts where the width is left alone.
+	 */
+	private void capRows(Widget items)
+	{
+		Widget scrollbar = client.getWidget(InterfaceID.Bankmain.SCROLLBAR);
+		if (scrollbar == null)
+		{
+			return;
+		}
+
+		// The item area and scrollbar as the bank leaves them. Taken while this
+		// plugin has not shortened them, rather than from the saved size, which is
+		// captured as the bank is still being built and is far shorter.
+		if (!rowsCapped)
+		{
+			naturalItems = new WidgetSize(items);
+			naturalBar = new WidgetSize(scrollbar);
+		}
+
+		if (!config.limitRows())
+		{
+			uncapRows(items, scrollbar);
+			return;
+		}
+
+		int rows = Math.max(BankResizerConfig.MIN_ROWS,
+			Math.min(BankResizerConfig.MAX_ROWS, config.rows()));
+		int height = rows * BankLayout.ROW_PITCH;
+
+		// Only ever shorter. Asking for more rows than the bank has room for
+		// would mean growing it, which is not what this setting is for.
+		if (naturalItems == null || height >= naturalItems.renderedHeight)
+		{
+			return;
+		}
+
+		rowsCapped = true;
+		shorten(items, naturalItems, height);
+		shorten(scrollbar, naturalBar, height);
+		drawRowDivider(items, height);
+	}
+
+	/**
+	 * Draws a line where the items now stop, so the room taken off the bottom
+	 * reads as the edge of the list rather than as the bank having lost its
+	 * lower rows.
+	 *
+	 * The bank draws its own rules as hairlines of one colour, so this is one of
+	 * those, in a colour taken from the bank rather than chosen here.
+	 */
+	private void drawRowDivider(Widget items, int height)
+	{
+		Widget parent = items.getParent();
+		if (parent == null)
+		{
+			return;
+		}
+
+		// Held to the item area and no wider. Worked out in canvas pixels and then
+		// brought back into the parent's own space, because the item area and this
+		// line need not share a parent, and a coordinate from one is meaningless
+		// in the other.
+		Point anchor = parent.getCanvasLocation();
+		Point corner = items.getCanvasLocation();
+		if (anchor == null || corner == null)
+		{
+			return;
+		}
+
+		Widget rule = bankRule();
+		Widget divider = divider(parent);
+
+		divider.setTextColor(rule == null ? RULE_COLOUR : rule.getTextColor());
+		divider.setXPositionMode(WidgetPositionMode.ABSOLUTE_LEFT);
+		divider.setYPositionMode(WidgetPositionMode.ABSOLUTE_TOP);
+		divider.setWidthMode(WidgetSizeMode.ABSOLUTE);
+		divider.setHeightMode(WidgetSizeMode.ABSOLUTE);
+		divider.setOriginalX(corner.getX() - anchor.getX());
+		divider.setOriginalY(corner.getY() - anchor.getY() + height);
+		divider.setOriginalWidth(items.getWidth());
+		// Flat: the bank's own rules are drawn as a line from one corner to the
+		// other, and a height of zero is what makes that line horizontal.
+		divider.setOriginalHeight(0);
+		divider.setHidden(false);
+		divider.revalidate();
+
+	}
+
+	/**
+	 * The line to draw on, which is the one this plugin made and no other. The
+	 * bank keeps dozens of widgets of its own on this parent and replaces them
+	 * as it rebuilds, so the line is recognised by being the very one made here;
+	 * recognising it by kind would mean taking over one of the bank's own lines
+	 * the moment it put one here.
+	 *
+	 * A rebuild takes ours with it, and then a new one is made.
+	 */
+	private Widget divider(Widget parent)
+	{
+		for (Widget drawn : parent.getDynamicChildren())
+		{
+			if (drawn == rowDivider)
+			{
+				return rowDivider;
+			}
+		}
+
+		rowDivider = parent.createChild(-1, WidgetType.LINE);
+		return rowDivider;
+	}
+
+	/**
+	 * One of the rules the bank draws, to take the colour from. They are all
+	 * lines of a single colour; the ones wanted here are the long horizontal
+	 * ones, not the short uprights between the buttons.
+	 */
+	private Widget bankRule()
+	{
+		for (int id : BANK_RULES)
+		{
+			Widget rule = client.getWidget(id);
+			if (rule == null
+				|| rule.getType() != WidgetType.LINE
+				|| rule.getHeight() != 0
+				|| rule.getWidth() < MIN_RULE_WIDTH)
+			{
+				continue;
+			}
+
+			return rule;
+		}
+
+		return null;
+	}
+
+	/**
+	 * Shortens a widget to this height and holds its top where the bank had it,
+	 * so the room taken away comes off the bottom. Pinning the top is the point:
+	 * the bank places the item area from its bottom edge, so shortening it alone
+	 * slides the items down and opens the gap above them instead.
+	 */
+	private void shorten(Widget widget, WidgetSize was, int height)
+	{
+		if (widget.getHeightMode() == WidgetSizeMode.ABSOLUTE
+			&& widget.getOriginalHeight() == height
+			&& widget.getYPositionMode() == WidgetPositionMode.ABSOLUTE_TOP
+			&& widget.getOriginalY() == was.renderedY)
+		{
+			return;
+		}
+
+		widget.setHeightMode(WidgetSizeMode.ABSOLUTE);
+		widget.setOriginalHeight(height);
+		widget.setYPositionMode(WidgetPositionMode.ABSOLUTE_TOP);
+		widget.setOriginalY(was.renderedY);
+		widget.revalidate();
+	}
+
+	/** Hands the item area and scrollbar their own height and place back. */
+	private void uncapRows(Widget items, Widget scrollbar)
+	{
+		if (!rowsCapped)
+		{
+			return;
+		}
+
+		// By mode rather than by pixels, so they go on following the bank.
+		restoreBox(items, naturalItems);
+		restoreBox(scrollbar, naturalBar);
+		hideRowDivider();
+		rowsCapped = false;
+	}
+
+	/**
+	 * Takes the line away. Hidden rather than deleted: deleting it would mean
+	 * clearing the dynamic children of a widget this plugin does not own.
+	 */
+	private void hideRowDivider()
+	{
+		if (rowDivider != null)
+		{
+			rowDivider.setHidden(true);
+		}
+	}
+
+	/** Puts a widget back on its own height and vertical placement. */
+	private void restoreBox(Widget widget, WidgetSize size)
+	{
+		if (size == null)
+		{
+			return;
+		}
+
+		widget.setHeightMode(size.heightMode);
+		widget.setOriginalHeight(size.originalHeight);
+		widget.setYPositionMode(size.yPositionMode);
+		widget.setOriginalY(size.originalY);
+		widget.revalidate();
 	}
 
 	/** Widest the item container may become without leaving the viewport. */
@@ -1434,6 +1691,10 @@ public class BankResizerPlugin extends Plugin
 		resizedAncestors.clear();
 		vanillaSettingsRows = null;
 		itemsLaidOut = false;
+		rowsCapped = false;
+		naturalItems = null;
+		naturalBar = null;
+		rowDivider = null;
 		reportedBoxed = false;
 		appliedRootWidth = -1;
 		appliedPlayAreaHeight = -1;
