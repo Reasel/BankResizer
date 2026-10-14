@@ -189,6 +189,9 @@ public class BankResizerPlugin extends Plugin
 	/** So the reason for standing down is said once, not every pass. */
 	private boolean reportedBoxed;
 
+	/** Likewise for waiting on a bank that is still being built. */
+	private boolean reportedUnframed;
+
 	/**
 	 * How the game builds one entry of the potion store, read from a build of
 	 * its own. Offsets and an inset rather than positions, so they hold at any
@@ -408,6 +411,7 @@ public class BankResizerPlugin extends Plugin
 		// area, so extra columns ran out over the inventory and minimap.
 		if (!client.isResized())
 		{
+
 			if (modified)
 			{
 				restoreLayout();
@@ -446,6 +450,17 @@ public class BankResizerPlugin extends Plugin
 			}
 
 			latchedColumns = BankLayout.VANILLA_COLUMNS;
+			return;
+		}
+
+		// Nothing is measured off a bank that is still being built. Every width
+		// set here is worked out from the widths first found, and the bank passes
+		// through states where its frame is narrower than the items it is about to
+		// hold. A baseline taken there leaves the bank a sliver wide for as long as
+		// it stays open, because it is consistent with itself and so never looks
+		// wrong to the check that would otherwise put it right.
+		if (!framed())
+		{
 			return;
 		}
 
@@ -896,6 +911,84 @@ public class BankResizerPlugin extends Plugin
 		widget.setYPositionMode(size.yPositionMode);
 		widget.setOriginalY(size.originalY);
 		widget.revalidate();
+	}
+
+	/**
+	 * Whether the bank is built enough to measure, and if it was measured too
+	 * early, putting that right.
+	 *
+	 * Every width this plugin sets is worked out from the widths it first finds.
+	 * The bank is reachable before it has been laid out, when it has no width at
+	 * all, and a baseline taken then leaves the whole bank a sliver wide: the
+	 * widths set from it agree with each other, so nothing afterwards sees
+	 * anything wrong, and it lasts until the bank is closed and opened again.
+	 */
+	private boolean framed()
+	{
+		Widget window = client.getWidget(InterfaceID.Bankmain.UNIVERSE);
+		if (window == null)
+		{
+			return false;
+		}
+
+		WidgetSize baseline = originalWidths.get(window.getId());
+		if (baseline != null && baseline.renderedWidth < BankLayout.VANILLA_CONTAINER_WIDTH)
+		{
+			// Taken before the bank had been laid out. The mode and the authored
+			// width alongside it are sound, since neither depends on when they were
+			// read, so the window goes back on those and is measured again.
+			log.debug("Putting the bank back: its width was taken as {} before it had"
+				+ " been laid out, which is what leaves it a sliver wide.",
+				baseline.renderedWidth);
+
+			window.setWidthMode(baseline.widthMode);
+			window.setOriginalWidth(baseline.originalWidth);
+			window.revalidate();
+			originalWidths.remove(window.getId());
+			room = null;
+			return false;
+		}
+
+		// The bank itself, before anything else: the chain below is empty until the
+		// interface has been built, and an empty chain has nothing to disagree with,
+		// so on its own it would wave through exactly the passes worth refusing.
+		List<Widget> chain = window.getWidth() < BankLayout.VANILLA_CONTAINER_WIDTH
+			? new ArrayList<>() : room().getChain();
+
+		if (chain.isEmpty())
+		{
+			if (!reportedUnframed)
+			{
+				reportedUnframed = true;
+				log.debug("Waiting: the bank is {} wide so far, and the widgets holding it"
+					+ " are not in place, so there is nothing worth measuring yet.",
+					window.getWidth());
+			}
+
+			room = null;
+			return false;
+		}
+
+		for (Widget node : chain)
+		{
+			if (node == null || node.getWidth() >= BankLayout.VANILLA_CONTAINER_WIDTH)
+			{
+				continue;
+			}
+
+			if (!reportedUnframed)
+			{
+				reportedUnframed = true;
+				log.debug("Waiting: something holding the bank is {} wide so far, narrower"
+					+ " than the {} its items need, so there is nothing worth measuring yet.",
+					node.getWidth(), BankLayout.VANILLA_CONTAINER_WIDTH);
+			}
+
+			room = null;
+			return false;
+		}
+
+		return true;
 	}
 
 	/** Widest the item container may become without leaving the viewport. */
@@ -1696,6 +1789,7 @@ public class BankResizerPlugin extends Plugin
 		naturalBar = null;
 		rowDivider = null;
 		reportedBoxed = false;
+		reportedUnframed = false;
 		appliedRootWidth = -1;
 		appliedPlayAreaHeight = -1;
 		room = null;
