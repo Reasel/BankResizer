@@ -61,6 +61,8 @@ public class BankResizerPlugin extends Plugin
 	 */
 	private static final int ITEM_CELL_HEIGHT = BankLayout.ITEM_HEIGHT;
 
+	private static final String INVENTORY_SETUPS_TAG_PREFIX = "_invsetup_";
+
 	/** Pixels kept clear between the widened bank and the edge of the viewport. */
 	private static final int EDGE_MARGIN = 4;
 
@@ -290,6 +292,8 @@ public class BankResizerPlugin extends Plugin
 	private int appliedColumns = -1;
 
 	private boolean appliedWidenTagLayouts;
+
+	private InventorySetupsAlignment appliedInventorySetupsAlignment;
 
 	private int appliedCanvasWidth = -1;
 
@@ -523,10 +527,9 @@ public class BankResizerPlugin extends Plugin
 
 		if (isUpToDate(items, columns, canvasWidth, targetWidth))
 		{
-			if (hasActiveTagLayout() && config.widenBankTagLayouts())
+			if (hasActiveTagLayout())
 			{
-				layoutTagItems(items, columns, targetWidth);
-				tagItemsLaidOut = true;
+				applyTagLayout(items, columns, targetWidth);
 			}
 			return;
 		}
@@ -546,16 +549,7 @@ public class BankResizerPlugin extends Plugin
 		if (hasActiveTagLayout())
 		{
 			itemsLaidOut = false;
-			if (config.widenBankTagLayouts())
-			{
-				layoutTagItems(items, columns, targetWidth);
-				tagItemsLaidOut = true;
-			}
-			else if (tagItemsLaidOut)
-			{
-				layoutTagItems(items, BankLayout.VANILLA_COLUMNS, BankLayout.VANILLA_CONTAINER_WIDTH);
-				tagItemsLaidOut = false;
-			}
+			applyTagLayout(items, columns, targetWidth);
 		}
 		else if (!itemsOwnedByAnotherPlugin(items))
 		{
@@ -574,6 +568,7 @@ public class BankResizerPlugin extends Plugin
 
 		appliedColumns = columns;
 		appliedWidenTagLayouts = config.widenBankTagLayouts();
+		appliedInventorySetupsAlignment = config.inventorySetupsAlignment();
 		appliedPlayAreaHeight = room().getHeightLimit();
 		appliedCanvasWidth = canvasWidth;
 		appliedCanvasHeight = canvasHeight;
@@ -621,6 +616,7 @@ public class BankResizerPlugin extends Plugin
 		return modified
 			&& columns == appliedColumns
 			&& config.widenBankTagLayouts() == appliedWidenTagLayouts
+			&& config.inventorySetupsAlignment() == appliedInventorySetupsAlignment
 			&& canvasWidth == appliedCanvasWidth
 			&& items.getOriginalWidth() == targetWidth
 			&& root != null
@@ -675,7 +671,7 @@ public class BankResizerPlugin extends Plugin
 
 		if (tagItemsLaidOut)
 		{
-			layoutTagItems(items, BankLayout.VANILLA_COLUMNS, BankLayout.VANILLA_CONTAINER_WIDTH);
+			layoutTagItems(items, BankLayout.VANILLA_COLUMNS, BankLayout.VANILLA_CONTAINER_WIDTH, false);
 			tagItemsLaidOut = false;
 		}
 	}
@@ -683,6 +679,39 @@ public class BankResizerPlugin extends Plugin
 	private boolean hasActiveTagLayout()
 	{
 		return bankTagsService != null && bankTagsService.getActiveLayout() != null;
+	}
+
+	private boolean isInventorySetupTag()
+	{
+		String tag = bankTagsService == null ? null : bankTagsService.getActiveTag();
+		return tag != null && tag.startsWith(INVENTORY_SETUPS_TAG_PREFIX);
+	}
+
+	private void applyTagLayout(Widget items, int columns, int targetWidth)
+	{
+		if (isInventorySetupTag())
+		{
+			if (config.inventorySetupsAlignment() == InventorySetupsAlignment.RIGHT)
+			{
+				layoutTagItems(items, columns, targetWidth, true);
+				tagItemsLaidOut = true;
+			}
+			else if (tagItemsLaidOut)
+			{
+				layoutTagItems(items, BankLayout.VANILLA_COLUMNS, BankLayout.VANILLA_CONTAINER_WIDTH, false);
+				tagItemsLaidOut = false;
+			}
+		}
+		else if (config.widenBankTagLayouts())
+		{
+			layoutTagItems(items, columns, targetWidth, false);
+			tagItemsLaidOut = true;
+		}
+		else if (tagItemsLaidOut)
+		{
+			layoutTagItems(items, BankLayout.VANILLA_COLUMNS, BankLayout.VANILLA_CONTAINER_WIDTH, false);
+			tagItemsLaidOut = false;
+		}
 	}
 
 	/** Whether another plugin, not the game script, is placing the items. */
@@ -1769,7 +1798,7 @@ public class BankResizerPlugin extends Plugin
 	 * Repositions a built-in Bank Tags layout by widget index, since Bank Tags
 	 * keys drag-and-drop and layout saving on child index rather than coordinates.
 	 */
-	private void layoutTagItems(Widget items, int columns, int containerWidth)
+	private void layoutTagItems(Widget items, int columns, int containerWidth, boolean rightAlign)
 	{
 		Widget[] children = items.getDynamicChildren();
 		if (children == null)
@@ -1777,6 +1806,7 @@ public class BankResizerPlugin extends Plugin
 			return;
 		}
 
+		int layoutColumns = rightAlign ? BankLayout.VANILLA_COLUMNS : columns;
 		int padding = BankLayout.paddingFor(containerWidth, columns);
 		int last = -1;
 		boolean moved = false;
@@ -1802,8 +1832,10 @@ public class BankResizerPlugin extends Plugin
 				last = i;
 			}
 
-			int x = BankLayout.itemX(i % columns, padding);
-			int y = BankLayout.itemY(i / columns);
+			int x = rightAlign
+				? BankLayout.rightAlignedItemX(i, columns, padding)
+				: BankLayout.itemX(i % columns, padding);
+			int y = BankLayout.itemY(i / layoutColumns);
 			if (child.getOriginalX() != x || child.getOriginalY() != y)
 			{
 				child.setOriginalX(x);
@@ -1815,7 +1847,7 @@ public class BankResizerPlugin extends Plugin
 
 		if (moved)
 		{
-			int rows = BankLayout.rowsFor(last + 1, columns);
+			int rows = BankLayout.rowsFor(last + 1, layoutColumns);
 			applyScroll(items, BankLayout.scrollHeightFor(rows));
 		}
 	}
@@ -1879,6 +1911,7 @@ public class BankResizerPlugin extends Plugin
 		resizedAncestors.clear();
 		vanillaSettingsRows = null;
 		itemsLaidOut = false;
+		tagItemsLaidOut = false;
 		rowsCapped = false;
 		naturalItems = null;
 		naturalBar = null;
@@ -1892,6 +1925,7 @@ public class BankResizerPlugin extends Plugin
 		latchedColumns = -1;
 		appliedColumns = -1;
 		appliedWidenTagLayouts = false;
+		appliedInventorySetupsAlignment = null;
 		appliedCanvasWidth = -1;
 		appliedCanvasHeight = -1;
 	}

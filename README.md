@@ -30,6 +30,7 @@ the next open. Close the bank and open it again to see it.
 | Limit rows on screen | off | Show only so many rows at a time, and scroll for the rest. |
 | Rows on screen | 6 | How many rows to show, when the setting above is on. |
 | Widen bank tag layouts | off | Reflow built-in Bank Tags layouts across the widened bank. |
+| Inventory Setups layout | Left | Keep 8-column Inventory Setups layouts on the left or right side of the widened bank. |
 
 Eight is the minimum. The bank is never made narrower than the game draws it.
 
@@ -61,7 +62,9 @@ your column count returns, fitted to the new size.
 default, when one of those is showing, the bank frame still widens while the
 items stay at 8 columns. Turning on **Widen bank tag layouts** reflows
 built-in Bank Tags layouts across the widened grid (layouts are stored as a
-flat list of slot indexes, so dragging and saving continue to work).
+flat list of slot indexes, so dragging and saving continue to work), while
+**Inventory Setups layout** lets you keep Inventory Setups' 8-column layouts on
+either the left or right side of the widened bank.
 
 **Everything else in the bank** — tabs, the "view all items" tab and its
 separators, the potion store, group storage, the buttons along the bottom —

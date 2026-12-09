@@ -127,7 +127,7 @@ public interface BankResizerConfig extends Config
 		keyName = "widenBankTagLayouts",
 		name = "Widen bank tag layouts",
 		description = "Reflow built-in Bank Tags layouts across the widened bank"
-			+ " instead of keeping them at 8 columns."
+			+ " instead of keeping them at 8 columns (excludes Inventory Setups layouts)."
 			+ "<br><br>Layouts are stored as a flat order, so they reflow when"
 			+ " the column count changes.",
 		position = 4
@@ -135,5 +135,17 @@ public interface BankResizerConfig extends Config
 	default boolean widenBankTagLayouts()
 	{
 		return false;
+	}
+
+	@ConfigItem(
+		keyName = "inventorySetupsAlignment",
+		name = "Inventory Setups layout",
+		description = "Where to draw 8-column Inventory Setups layouts when the"
+			+ " bank is widened.",
+		position = 5
+	)
+	default InventorySetupsAlignment inventorySetupsAlignment()
+	{
+		return InventorySetupsAlignment.LEFT;
 	}
 }
